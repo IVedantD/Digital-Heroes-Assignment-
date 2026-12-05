@@ -36,23 +36,29 @@ export function OrderDesk({ refCode, justPaid }: { refCode: string; justPaid: bo
 
   async function pay() {
     setBusy(true);
-    const response = await fetch("/api/checkout", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: refCode }),
-    });
-    const data = await response.json();
-    setBusy(false);
-    if (!response.ok) {
-      toast.error(data.error || "Payment did not start.");
-      return;
+    try {
+      const response = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ref: refCode }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.error || "Payment did not start.");
+        setBusy(false);
+        return;
+      }
+      if (data.url) {
+        window.location.href = data.url;
+        return;
+      }
+      setOrder(data.order);
+      toast.success("Test payment recorded. No card was charged.");
+      setBusy(false);
+    } catch {
+      toast.error("Payment did not start.");
+      setBusy(false);
     }
-    if (data.url) {
-      window.location.href = data.url;
-      return;
-    }
-    setOrder(data.order);
-    toast.success("Test payment recorded. No card was charged.");
   }
 
   async function proof(action: "approve" | "changes") {
@@ -78,6 +84,7 @@ export function OrderDesk({ refCode, justPaid }: { refCode: string; justPaid: bo
         <p className="eyebrow">§ Order</p>
         <h1 className="mt-2 text-4xl font-bold">{refCode}</h1>
         {error && <p className="mt-6 text-destructive">{error}</p>}
+        {!order && !error && <p className="mt-8 text-sm text-muted-foreground">Loading order details…</p>}
         {order && (
           <div className="mt-8 space-y-6 rounded-3xl border border-border bg-card p-8">
             <div className="flex flex-wrap items-end justify-between gap-4">

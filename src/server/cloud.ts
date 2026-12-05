@@ -59,8 +59,12 @@ function ensureReady() {
 }
 
 async function prepare() {
-  await seedCatalog();
-  await seedUsers();
+  const products = await db().from("products").select("id", { count: "exact", head: true });
+  fail(products.error);
+  if ((products.count ?? 0) === 0) await seedCatalog();
+  const profiles = await db().from("profiles").select("id", { count: "exact", head: true });
+  fail(profiles.error);
+  if ((profiles.count ?? 0) < 2) await seedUsers();
 }
 
 async function seedCatalog() {
@@ -537,7 +541,8 @@ async function putFile(bucket: string, objectPath: string, filename: string) {
   }
 }
 
-export async function cloudMarkPaid(ref: string, stripeSessionId: string, paymentIntentId?: string) {
+/** Mark the order paid and open proof v1. Invoice/email can finish afterwards. */
+export async function cloudCapturePayment(ref: string, stripeSessionId: string, paymentIntentId?: string) {
   await ensureReady();
   const packed = await bundle(ref);
   if (packed.order.status !== "quote") return viewOf(packed);
@@ -561,6 +566,18 @@ export async function cloudMarkPaid(ref: string, stripeSessionId: string, paymen
     created_by: user.id,
   });
   fail(proof.error);
+  await recordEvent(packed.order.id, "quote", "proof", user.id, "Payment received");
+  return viewOf(await bundle(ref));
+}
+
+/** Build invoice PDF + Xero payload + paid notice. Safe to run after the redirect. */
+export async function cloudFinalizePayment(ref: string) {
+  await ensureReady();
+  const packed = await bundle(ref);
+  if (packed.order.status === "quote") return viewOf(packed);
+  if (packed.invoice?.pdf_path) return viewOf(packed);
+  const user = await userFromId(packed.order.customer_id);
+  if (!user) throw new HttpError(404, "Customer not found.");
   const division = getDivision(packed.product?.slug ?? "");
   const invoiceFile = await writeInvoice({
     orderId: packed.order.id,
@@ -595,7 +612,6 @@ export async function cloudMarkPaid(ref: string, stripeSessionId: string, paymen
     },
   });
   fail(saved.error);
-  await recordEvent(packed.order.id, "quote", "proof", user.id, "Payment received");
   await notify({
     userId: user.id,
     email: user.email,
@@ -605,6 +621,16 @@ export async function cloudMarkPaid(ref: string, stripeSessionId: string, paymen
     text: `Payment received for ${ref}. Approve the proof before we print.`,
   });
   return viewOf(await bundle(ref));
+}
+
+export async function cloudMarkPaid(ref: string, stripeSessionId: string, paymentIntentId?: string) {
+  const view = await cloudCapturePayment(ref, stripeSessionId, paymentIntentId);
+  try {
+    await cloudFinalizePayment(ref);
+  } catch (error) {
+    console.error("cloudFinalizePayment", error);
+  }
+  return view;
 }
 
 export async function cloudRespond(userId: string, role: string, ref: string, action: "approve" | "changes", note: string) {

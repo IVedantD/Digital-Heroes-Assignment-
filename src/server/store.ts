@@ -111,8 +111,12 @@ type Database = {
   notices: Notice[];
 };
 
-const root = path.join(process.cwd(), ".data");
+/* Vercel’s deploy filesystem is read-only; keep scratch files under /tmp there. */
+const root = process.env.VERCEL
+  ? path.join("/tmp", "digital-heroes-data")
+  : path.join(process.cwd(), ".data");
 const file = path.join(root, "store.json");
+
 
 function blank(): Database {
   const now = new Date().toISOString();

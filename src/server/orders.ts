@@ -13,6 +13,8 @@ import {
   cloudCreateQuote,
   cloudDesign,
   cloudFile,
+  cloudCapturePayment,
+  cloudFinalizePayment,
   cloudMarkPaid,
   cloudOrderForUser,
   cloudOrderView,
@@ -267,14 +269,12 @@ export async function updateProfile(userId: string, input: { fullName: string; c
   });
 }
 
-export async function markPaid(ref: string, stripeSessionId: string, paymentIntentId?: string) {
-  if (enabled()) return cloudMarkPaid(ref, stripeSessionId, paymentIntentId);
-  const pending = await update((db) => {
+export async function capturePayment(ref: string, stripeSessionId: string, paymentIntentId?: string) {
+  if (enabled()) return cloudCapturePayment(ref, stripeSessionId, paymentIntentId);
+  await update((db) => {
     const order = db.orders.find((item) => item.publicRef === ref);
     if (!order) throw new HttpError(404, "Order not found.");
-    if (order.status !== "quote") return null;
-    const user = findUser(db, order.customerId);
-    if (!user) throw new HttpError(404, "Customer not found.");
+    if (order.status !== "quote") return;
     order.status = "proof";
     order.stripeSessionId = stripeSessionId;
     order.stripePaymentIntentId = paymentIntentId;
@@ -286,8 +286,19 @@ export async function markPaid(ref: string, stripeSessionId: string, paymentInte
       note: "",
       createdAt: order.updatedAt,
     });
-    const design = db.designs.find((item) => item.id === order.designId);
-    return { order, user, design };
+  });
+  return getOrderView(ref);
+}
+
+export async function finalizePayment(ref: string) {
+  if (enabled()) return cloudFinalizePayment(ref);
+  const pending = await update((db) => {
+    const order = db.orders.find((item) => item.publicRef === ref);
+    if (!order || order.status === "quote") return null;
+    if (order.files.some((file) => file.kind === "invoice")) return null;
+    const user = findUser(db, order.customerId);
+    if (!user) throw new HttpError(404, "Customer not found.");
+    return { order, user };
   });
   if (!pending) return getOrderView(ref);
   const invoice = await writeInvoice({
@@ -310,6 +321,17 @@ export async function markPaid(ref: string, stripeSessionId: string, paymentInte
     subject: `${ref} is paid`,
     text: `Payment received for ${ref}. Approve the proof before we print.`,
   });
+  return getOrderView(ref);
+}
+
+export async function markPaid(ref: string, stripeSessionId: string, paymentIntentId?: string) {
+  if (enabled()) return cloudMarkPaid(ref, stripeSessionId, paymentIntentId);
+  await capturePayment(ref, stripeSessionId, paymentIntentId);
+  try {
+    await finalizePayment(ref);
+  } catch (error) {
+    console.error("finalizePayment", error);
+  }
   return getOrderView(ref);
 }
 
