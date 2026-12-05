@@ -19,6 +19,8 @@ export function AdminConsole() {
   const [q, setQ] = useState("");
   const [stage, setStage] = useState("all");
   const [div, setDiv] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [view, setView] = useState<"Pipeline" | "Customers" | "Reports" | "Archive">("Pipeline");
 
   async function load() {
@@ -41,10 +43,13 @@ export function AdminConsole() {
   const list = useMemo(() => visible.filter((order) =>
     (stage === "all" || order.statusLabel === stage) &&
     (div === "all" || order.productSlug === div) &&
+    (from === "" || order.date >= from) &&
+    (to === "" || order.date <= to) &&
     (q === "" || `${order.ref} ${order.customer}`.toLowerCase().includes(q.toLowerCase()))
-  ), [visible, q, stage, div]);
-  const revenue = visible.reduce((sum, order) => sum + order.total, 0);
-  const byDiv = divisions.map((division) => ({ d: division, n: visible.filter((order) => order.productSlug === division.slug).reduce((sum, order) => sum + order.total, 0) }));
+  ), [visible, q, stage, div, from, to]);
+  const paid = visible.filter((order) => order.status !== "quote");
+  const revenue = paid.reduce((sum, order) => sum + order.total, 0);
+  const byDiv = divisions.map((division) => ({ d: division, n: paid.filter((order) => order.productSlug === division.slug).reduce((sum, order) => sum + order.total, 0) }));
   const max = Math.max(...byDiv.map((item) => item.n), 1);
 
   async function act(ref: string, action: "advance" | "archive") {
@@ -86,7 +91,7 @@ export function AdminConsole() {
         </div>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[["Orders", String(visible.length)], ["Revenue", formatINR(revenue)], ["In production", String(visible.filter((order) => order.status === "production").length)], ["Ready to print", String(visible.filter((order) => order.approved && order.status !== "completed").length)]].map(([label, value]) => (
+          {[["Orders", String(visible.length)], ["Paid revenue", formatINR(revenue)], ["In production", String(visible.filter((order) => order.status === "production").length)], ["Ready to print", String(visible.filter((order) => order.approved && order.status !== "completed").length)]].map(([label, value]) => (
             <div key={label} className="rounded-2xl border border-border bg-card p-5"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 font-display text-2xl font-bold tabular-nums">{value}</p></div>
           ))}
         </div>
@@ -122,6 +127,8 @@ export function AdminConsole() {
                   <select value={div} onChange={(event) => setDiv(event.target.value)} className="rounded-lg border border-input bg-background px-3 py-2 text-sm" aria-label="Product type">
                     <option value="all">All products</option>{divisions.map((division) => <option key={division.slug} value={division.slug}>{division.name}</option>)}
                   </select>
+                  <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} aria-label="From date" className="rounded-lg border border-input bg-background px-3 py-2 text-sm" />
+                  <input type="date" value={to} onChange={(event) => setTo(event.target.value)} aria-label="To date" className="rounded-lg border border-input bg-background px-3 py-2 text-sm" />
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[760px] text-sm">

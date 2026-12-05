@@ -19,6 +19,7 @@ export async function POST(request: Request) {
       uploadName?: string;
       uploadPath?: string;
       csvText?: string;
+      name?: string;
     };
     if (!body.productSlug) throw new HttpError(400, "Choose a product.");
     const created = await createQuote({
@@ -32,6 +33,7 @@ export async function POST(request: Request) {
       uploadName: body.uploadName,
       uploadPath: body.uploadPath,
       csvText: body.csvText,
+      name: body.name,
     });
     return NextResponse.json({ ref: created.order.publicRef });
   } catch (error) {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { checkEmail, checkName, checkNewPassword } from "@/lib/account-rules";
 import { PageShell } from "@/components/site/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +23,16 @@ export function LoginForm({ nextPath, googleError }: { nextPath?: string; google
   const next = safeNext(nextPath);
 
   useEffect(() => {
-    fetch("/api/auth/providers").then((response) => response.json()).then((data) => setGoogle(Boolean(data.google))).catch(() => setGoogle(false));
-  }, []);
+    const timer = window.setTimeout(() => {
+      void fetch("/api/auth/session").then((response) => response.json()).then((data) => {
+        if (!data.user) return;
+        const destination = data.user.role === "admin" && next === "/dashboard" ? "/admin" : next;
+        router.replace(destination);
+      });
+      void fetch("/api/auth/providers").then((response) => response.json()).then((data) => setGoogle(Boolean(data.google))).catch(() => setGoogle(false));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [next, router]);
 
   return (
     <PageShell>
@@ -40,13 +49,22 @@ export function LoginForm({ nextPath, googleError }: { nextPath?: string; google
             setBusy(true);
             setError("");
             const form = new FormData(event.currentTarget);
+            const email = String(form.get("email") ?? "");
+            const password = String(form.get("password") ?? "");
+            const fullName = String(form.get("name") ?? "");
+            const problem = checkEmail(email) || (mode === "up" ? checkName(fullName) || checkNewPassword(password) : null);
+            if (problem) {
+              setBusy(false);
+              setError(problem);
+              return;
+            }
             const response = await fetch(mode === "in" ? "/api/auth/login" : "/api/auth/signup", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                email: form.get("email"),
-                password: form.get("password"),
-                fullName: form.get("name"),
+                email,
+                password,
+                fullName,
               }),
             });
             const data = await response.json();
@@ -66,14 +84,14 @@ export function LoginForm({ nextPath, googleError }: { nextPath?: string; google
             ))}
           </div>
           <div className="mt-6 space-y-4">
-            {mode === "up" && <div><Label htmlFor="name">Full name</Label><Input id="name" name="name" className="mt-1.5" required /></div>}
-            <div><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" className="mt-1.5" required /></div>
-            <div><Label htmlFor="pw">Password</Label><Input id="pw" name="password" type="password" className="mt-1.5" required minLength={8} /></div>
+            {mode === "up" && <div><Label htmlFor="name">Full name</Label><Input id="name" name="name" className="mt-1.5" required minLength={2} maxLength={80} autoComplete="name" /></div>}
+            <div><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" className="mt-1.5" required maxLength={254} autoComplete="email" placeholder="name@company.com" />{mode === "up" && <p className="mt-1 text-xs text-muted-foreground">Lowercase only.</p>}</div>
+            <div><Label htmlFor="pw">Password</Label><Input id="pw" name="password" type="password" className="mt-1.5" required minLength={mode === "up" ? 8 : 1} maxLength={72} autoComplete={mode === "up" ? "new-password" : "current-password"} />{mode === "up" && <p className="mt-1 text-xs text-muted-foreground">8 or more characters, with an uppercase letter, a lowercase letter, a number, and a symbol.</p>}</div>
           </div>
           {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
           <Button type="submit" disabled={busy} className="mt-6 w-full bg-accent text-accent-foreground shadow-accent hover:bg-accent/90" size="lg">{busy ? "Please wait…" : mode === "in" ? "Sign in" : "Create account"}</Button>
           {google && (
-            <Button type="button" variant="outline" className="mt-3 w-full" onClick={() => { window.location.href = "/api/auth/google"; }}>
+            <Button type="button" variant="outline" className="mt-3 w-full" onClick={() => { window.location.href = `/api/auth/google?next=${encodeURIComponent(next)}`; }}>
               <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
                 <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.86c2.26-2.08 3.58-5.15 3.58-8.65z" />
                 <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.86-3c-1.07.72-2.45 1.16-4.09 1.16-3.14 0-5.8-2.12-6.75-4.97H1.27v3.09A12 12 0 0 0 12 24z" />

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkEmail, checkName, checkNewPassword } from "@/lib/account-rules";
 import { hashPassword } from "@/server/passwords";
 import { registerUser } from "@/server/orders";
 import { HttpError, jsonError } from "@/server/http";
@@ -11,9 +12,8 @@ export async function POST(request: Request) {
     const email = body.email?.trim() ?? "";
     const password = body.password ?? "";
     const fullName = body.fullName?.trim() ?? "";
-    if (!email.includes("@") || password.length < 8 || fullName.length < 2) {
-      throw new HttpError(400, "Enter your name, a valid email, and a password of at least 8 characters.");
-    }
+    const problem = checkName(fullName) || checkEmail(email) || checkNewPassword(password);
+    if (problem) throw new HttpError(400, problem);
     const user = await registerUser({ email, password, fullName, passwordHash: hashPassword(password) });
     const response = NextResponse.json({ user: { fullName: user.fullName, role: user.role } });
     const cookie = sessionCookie(signSession(user));

@@ -15,8 +15,22 @@ export async function GET(request: Request) {
   if (error || !email) return NextResponse.redirect(`${origin}/login?error=google`);
   const name = String(data.user?.user_metadata?.full_name || data.user?.user_metadata?.name || email);
   const user = await upsertOAuthUser(email, name, data.user?.id);
-  const response = NextResponse.redirect(`${origin}/dashboard`);
+  const next = safeNext(request.headers.get("cookie"));
+  const response = NextResponse.redirect(`${origin}${next}`);
   const cookie = sessionCookie(signSession(user));
   response.cookies.set(cookie.name, cookie.value, cookie.options);
+  response.cookies.set("dh_next", "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0 });
   return response;
+}
+
+function safeNext(cookieHeader: string | null) {
+  const part = cookieHeader?.split(";").map((item) => item.trim()).find((item) => item.startsWith("dh_next="));
+  if (!part) return "/dashboard";
+  try {
+    const value = decodeURIComponent(part.slice("dh_next=".length));
+    if (!value.startsWith("/") || value.startsWith("//")) return "/dashboard";
+    return value;
+  } catch {
+    return "/dashboard";
+  }
 }

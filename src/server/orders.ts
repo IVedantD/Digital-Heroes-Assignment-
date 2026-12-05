@@ -11,6 +11,7 @@ import {
   cloudAdvance,
   cloudArchive,
   cloudCreateQuote,
+  cloudDesign,
   cloudFile,
   cloudMarkPaid,
   cloudOrderForUser,
@@ -18,6 +19,8 @@ import {
   cloudRegister,
   cloudReorder,
   cloudRespond,
+  cloudSaveDesign,
+  cloudUpdateProfile,
   cloudUpsert,
   cloudUser,
   enabled,
@@ -52,6 +55,7 @@ function view(order: Order, customer: string): OrderView {
     outputFileId: output?.id ?? null,
     invoiceFileId: invoice?.id ?? null,
     archived: Boolean(order.archivedAt),
+    proofs: order.proofs.map((item) => ({ version: item.version, status: item.status, note: item.note })),
   };
 }
 
@@ -120,6 +124,7 @@ export async function createQuote(input: {
   uploadName?: string;
   uploadPath?: string;
   csvText?: string;
+  name?: string;
 }) {
   if (enabled()) return cloudCreateQuote(input);
   const division = getDivision(input.productSlug);
@@ -137,9 +142,12 @@ export async function createQuote(input: {
       id: randomUUID(),
       customerId: user.id,
       productSlug: division.slug,
-      name: `${division.short} ${size.w}×${size.h}`,
+      name: input.name?.trim() || `${division.short} ${size.w}×${size.h}`,
       source: input.uploadName ? "upload" as const : "editor" as const,
       elements: input.elements,
+      w: size.w,
+      h: size.h,
+      materialId: material.id,
       uploadName: input.uploadName,
       csvText: input.csvText,
       createdAt: now,
@@ -184,6 +192,78 @@ export async function createQuote(input: {
     };
     db.orders.push(order);
     return { order, user, rows, elements: input.elements };
+  });
+}
+
+export async function saveDesign(input: {
+  userId: string;
+  productSlug: string;
+  w: number;
+  h: number;
+  materialId: string;
+  elements: DesignElement[];
+  uploadName?: string;
+  uploadPath?: string;
+  csvText?: string;
+  name?: string;
+}) {
+  if (enabled()) return cloudSaveDesign(input);
+  const division = getDivision(input.productSlug);
+  if (!division) throw new HttpError(400, "Unknown product.");
+  const size = { w: input.w || division.sizes[0]!.w, h: input.h || division.sizes[0]!.h };
+  const material = division.materials.find((item) => item.id === input.materialId) ?? division.materials[0]!;
+  return update((db) => {
+    const user = findUser(db, input.userId);
+    if (!user) throw new HttpError(401, "Sign in required.");
+    const now = new Date().toISOString();
+    const design = {
+      id: randomUUID(),
+      customerId: user.id,
+      productSlug: division.slug,
+      name: input.name?.trim() || `${division.short} ${size.w}×${size.h}`,
+      source: input.uploadName ? "upload" as const : "editor" as const,
+      elements: input.elements,
+      w: size.w,
+      h: size.h,
+      materialId: material.id,
+      uploadName: input.uploadName,
+      csvText: input.csvText,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.designs.push(design);
+    return { id: design.id, name: design.name };
+  });
+}
+
+export async function designFor(userId: string, id: string) {
+  if (enabled()) return cloudDesign(userId, id);
+  return update((db) => {
+    const design = db.designs.find((item) => item.id === id && item.customerId === userId);
+    if (!design) throw new HttpError(404, "Design not found.");
+    return {
+      id: design.id,
+      name: design.name,
+      productSlug: design.productSlug,
+      w: design.w,
+      h: design.h,
+      materialId: design.materialId,
+      elements: design.elements,
+      csvText: design.csvText,
+      uploadName: design.uploadName,
+    };
+  });
+}
+
+export async function updateProfile(userId: string, input: { fullName: string; companyName: string; phone: string }) {
+  if (enabled()) return cloudUpdateProfile(userId, input);
+  return update((db) => {
+    const user = findUser(db, userId);
+    if (!user) throw new HttpError(401, "Sign in required.");
+    user.fullName = input.fullName;
+    user.companyName = input.companyName;
+    user.phone = input.phone;
+    return user;
   });
 }
 
@@ -371,7 +451,7 @@ export async function accountFor(userId: string): Promise<AccountView> {
       .filter((design) => design.customerId === user.id)
       .map((design) => ({ id: design.id, productSlug: design.productSlug, name: design.name }));
     return {
-      user: { fullName: user.fullName, email: user.email, companyName: user.companyName, role: user.role },
+      user: { fullName: user.fullName, email: user.email, companyName: user.companyName, phone: user.phone ?? "", role: user.role },
       orders,
       designs,
       proofsWaiting: orders.filter((order) => order.status === "proof" && !order.approved).length,
@@ -411,7 +491,14 @@ export async function getOrderView(ref: string) {
     const order = db.orders.find((item) => item.publicRef === ref);
     if (!order) throw new HttpError(404, "Order not found.");
     const user = findUser(db, order.customerId);
-    return view(order, user?.companyName || user?.fullName || "Customer");
+    const design = db.designs.find((item) => item.id === order.designId);
+    const approved = [...order.proofs].reverse().find((item) => item.status === "approved" && item.approvedAt);
+    return {
+      ...view(order, user?.companyName || user?.fullName || "Customer"),
+      preview: design?.elements ?? [],
+      plate: { w: order.configuration.w, h: order.configuration.h },
+      approvedAt: approved?.approvedAt?.slice(0, 16).replace("T", " "),
+    };
   });
 }
 

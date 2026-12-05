@@ -26,6 +26,37 @@ export type OrderView = {
   outputFileId: string | null;
   invoiceFileId: string | null;
   archived: boolean;
+  preview?: ArtworkPreview[];
+  plate?: { w: number; h: number };
+  approvedAt?: string;
+  proofs?: ProofStep[];
+};
+
+export type ProofStep = {
+  version: number;
+  status: "pending" | "changes_requested" | "approved";
+  note: string;
+};
+
+export function proofLabel(status: string) {
+  if (status === "changes_requested") return "Changes requested";
+  if (status === "approved") return "Approved";
+  if (status === "pending") return "Pending";
+  if (status === "completed") return "Complete";
+  return "Waiting";
+}
+
+export type ArtworkPreview = {
+  id: number;
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  bold: boolean;
+  font?: string;
+  align?: "left" | "center" | "right";
+  width?: number;
 };
 
 export type DesignView = {
@@ -35,7 +66,7 @@ export type DesignView = {
 };
 
 export type AccountView = {
-  user: { fullName: string; email: string; companyName: string; role: "customer" | "admin" };
+  user: { fullName: string; email: string; companyName: string; phone: string; role: "customer" | "admin" };
   orders: OrderView[];
   designs: DesignView[];
   proofsWaiting: number;

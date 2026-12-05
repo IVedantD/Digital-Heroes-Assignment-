@@ -6,6 +6,9 @@ import { hashPassword } from "./passwords";
 
 export type Role = "customer" | "admin";
 
+export type DesignFont = "display" | "sans" | "serif" | "mono";
+export type DesignAlign = "left" | "center" | "right";
+
 export type DesignElement = {
   id: number;
   text: string;
@@ -15,6 +18,9 @@ export type DesignElement = {
   rot: number;
   color: string;
   bold: boolean;
+  font?: DesignFont;
+  align?: DesignAlign;
+  width?: number;
 };
 
 export type User = {
@@ -23,6 +29,7 @@ export type User = {
   passwordHash: string;
   fullName: string;
   companyName: string;
+  phone?: string;
   role: Role;
   createdAt: string;
 };
@@ -34,6 +41,9 @@ export type Design = {
   name: string;
   source: "editor" | "upload";
   elements: DesignElement[];
+  w?: number;
+  h?: number;
+  materialId?: string;
   uploadName?: string;
   csvText?: string;
   createdAt: string;

@@ -18,5 +18,16 @@ export async function GET(request: Request) {
   if (error || !data.url) {
     return NextResponse.json({ error: error?.message || "Google sign-in did not start." }, { status: 400 });
   }
-  return NextResponse.redirect(data.url);
+  const response = NextResponse.redirect(data.url);
+  const next = new URL(request.url).searchParams.get("next");
+  if (next && next.startsWith("/") && !next.startsWith("//")) {
+    response.cookies.set("dh_next", next, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 10,
+    });
+  }
+  return response;
 }

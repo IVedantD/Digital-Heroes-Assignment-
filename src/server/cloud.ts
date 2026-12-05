@@ -12,7 +12,7 @@ import { supabaseAdmin } from "./supabase";
 
 const PIPE: OrderStatus[] = ["quote", "ordered", "artwork", "proof", "production", "completed"];
 
-type Doc = { elements?: DesignElement[]; uploadName?: string; csvText?: string };
+type Doc = { elements?: DesignElement[]; uploadName?: string; csvText?: string; w?: number; h?: number; materialId?: string; name?: string };
 type Row = Record<string, any>;
 
 export function enabled() {
@@ -132,7 +132,7 @@ async function seedUsers() {
 }
 
 async function userFromId(id: string): Promise<User | null> {
-  const profile = await db().from("profiles").select("full_name, company_name, role, created_at").eq("id", id).maybeSingle();
+  const profile = await db().from("profiles").select("full_name, company_name, phone, role, created_at").eq("id", id).maybeSingle();
   fail(profile.error);
   if (!profile.data) return null;
   const auth = await db().auth.admin.getUserById(id);
@@ -144,6 +144,7 @@ async function userFromId(id: string): Promise<User | null> {
     passwordHash: "supabase",
     fullName: row.full_name || email,
     companyName: row.company_name ?? "",
+    phone: row.phone ?? "",
     role: isAdminEmail(email) || row.role === "admin" ? "admin" : "customer",
     createdAt: row.created_at,
   };
@@ -229,7 +230,7 @@ function customerLabel(profile: Row | null) {
   return profile?.company_name || profile?.full_name || "Customer";
 }
 
-function toView(order: Row, profile: Row | null, product: Row | null, proofs: Row[], files: Row[], invoice: Row | null, doc: Doc | null): OrderView {
+function toView(order: Row, profile: Row | null, product: Row | null, proofs: Row[], files: Row[], invoice: Row | null, doc: Doc | null, artwork = true): OrderView {
   const sorted = [...proofs].sort((a, b) => a.version - b.version);
   const proof = sorted[sorted.length - 1];
   const output = [...files].reverse().find((file) => file.unlocked && file.kind !== "invoice");
@@ -252,7 +253,31 @@ function toView(order: Row, profile: Row | null, product: Row | null, proofs: Ro
     outputFileId: output?.id ?? null,
     invoiceFileId: invoice?.id ?? null,
     archived: Boolean(order.archived_at),
+    proofs: sorted.map((item) => ({
+      version: Number(item.version),
+      status: item.status,
+      note: item.note ?? "",
+    })),
+    preview: artwork ? (doc?.elements ?? []).map((element) => ({
+      id: element.id,
+      text: element.text,
+      x: element.x,
+      y: element.y,
+      size: element.size,
+      color: element.color,
+      bold: element.bold,
+      font: element.font,
+      align: element.align,
+      width: element.width,
+    })) : undefined,
+    plate: { w: Number(order.configuration?.w ?? 0), h: Number(order.configuration?.h ?? 0) },
+    approvedAt: approvedProof(sorted),
   };
+}
+
+function approvedProof(proofs: Row[]) {
+  const approved = [...proofs].reverse().find((item) => item.status === "approved" && item.approved_at);
+  return approved?.approved_at ? String(approved.approved_at).slice(0, 16).replace("T", " ") : undefined;
 }
 
 async function bundle(ref: string) {
@@ -368,6 +393,7 @@ export async function cloudCreateQuote(input: {
   uploadName?: string;
   uploadPath?: string;
   csvText?: string;
+  name?: string;
 }) {
   await ensureReady();
   const division = getDivision(input.productSlug);
@@ -384,9 +410,9 @@ export async function cloudCreateQuote(input: {
     .insert({
       customer_id: user.id,
       product_id: pid,
-      name: `${division.short} ${size.w}×${size.h}`,
+      name: input.name?.trim() || `${division.short} ${size.w}×${size.h}`,
       source: input.uploadName ? "upload" : "editor",
-      document: { elements: input.elements, uploadName: input.uploadName ?? null, csvText: input.csvText ?? null },
+      document: { elements: input.elements, uploadName: input.uploadName ?? null, csvText: input.csvText ?? null, w: size.w, h: size.h, materialId: material.id },
       upload_path: input.uploadPath ?? null,
     })
     .select("id")
@@ -417,6 +443,77 @@ export async function cloudCreateQuote(input: {
   fail(inserted.error);
   await recordEvent(requiredId(inserted.data as { id: string } | null), null, "quote", user.id);
   return { order: { publicRef: ref }, user, rows, elements: input.elements };
+}
+
+export async function cloudSaveDesign(input: {
+  userId: string;
+  productSlug: string;
+  w: number;
+  h: number;
+  materialId: string;
+  elements: DesignElement[];
+  uploadName?: string;
+  uploadPath?: string;
+  csvText?: string;
+  name?: string;
+}) {
+  await ensureReady();
+  const division = getDivision(input.productSlug);
+  if (!division) throw new HttpError(400, "Unknown product.");
+  const user = await userFromId(input.userId);
+  if (!user) throw new HttpError(401, "Sign in required.");
+  const size = { w: input.w || division.sizes[0]!.w, h: input.h || division.sizes[0]!.h };
+  const material = division.materials.find((item) => item.id === input.materialId) ?? division.materials[0]!;
+  const pid = await productId(division.slug);
+  const design = await db()
+    .from("designs")
+    .insert({
+      customer_id: user.id,
+      product_id: pid,
+      name: input.name?.trim() || `${division.short} ${size.w}×${size.h}`,
+      source: input.uploadName ? "upload" : "editor",
+      document: { elements: input.elements, uploadName: input.uploadName ?? null, csvText: input.csvText ?? null, w: size.w, h: size.h, materialId: material.id },
+      upload_path: input.uploadPath ?? null,
+    })
+    .select("id, name")
+    .single();
+  fail(design.error);
+  const saved = design.data as { id: string; name: string };
+  return { id: saved.id, name: saved.name };
+}
+
+export async function cloudDesign(userId: string, id: string) {
+  await ensureReady();
+  const design = await db().from("designs").select("id, name, document, product_id, customer_id").eq("id", id).maybeSingle();
+  fail(design.error);
+  const row = design.data as Row | null;
+  if (!row || row.customer_id !== userId) throw new HttpError(404, "Design not found.");
+  const product = await db().from("products").select("slug").eq("id", row.product_id).maybeSingle();
+  fail(product.error);
+  const doc = (row.document ?? {}) as Doc;
+  return {
+    id: row.id,
+    name: row.name,
+    productSlug: (product.data as Row | null)?.slug ?? "",
+    w: doc.w,
+    h: doc.h,
+    materialId: doc.materialId,
+    elements: doc.elements ?? [],
+    csvText: doc.csvText ?? undefined,
+    uploadName: doc.uploadName ?? undefined,
+  };
+}
+
+export async function cloudUpdateProfile(userId: string, input: { fullName: string; companyName: string; phone: string }) {
+  await ensureReady();
+  const saved = await db()
+    .from("profiles")
+    .update({ full_name: input.fullName, company_name: input.companyName, phone: input.phone })
+    .eq("id", userId);
+  fail(saved.error);
+  const user = await userFromId(userId);
+  if (!user) throw new HttpError(401, "Sign in required.");
+  return user;
 }
 
 const types: Record<string, string> = {
@@ -520,14 +617,27 @@ export async function cloudRespond(userId: string, role: string, ref: string, ac
   if (!current) throw new HttpError(400, "No proof on this order.");
   const user = await userFromId(packed.order.customer_id);
   if (action === "changes") {
-    if (note.trim()) {
-      const message = await db().from("proof_messages").insert({
-        proof_id: current.id,
-        author_id: userId,
-        body: note.trim(),
-      });
-      fail(message.error);
-    }
+    const text = note.trim() || "Changes requested";
+    const removed = await db().from("proofs").delete().eq("id", current.id);
+    fail(removed.error);
+    const replaced = await db()
+      .from("proofs")
+      .insert({
+        order_id: packed.order.id,
+        version: current.version,
+        status: "changes_requested",
+        note: text,
+        created_by: current.created_by ?? userId,
+      })
+      .select("id")
+      .single();
+    fail(replaced.error);
+    const message = await db().from("proof_messages").insert({
+      proof_id: (replaced.data as Row).id,
+      author_id: userId,
+      body: text,
+    });
+    fail(message.error);
     const next = await db().from("proofs").insert({
       order_id: packed.order.id,
       version: current.version + 1,
@@ -536,6 +646,7 @@ export async function cloudRespond(userId: string, role: string, ref: string, ac
       created_by: userId,
     });
     fail(next.error);
+    await recordEvent(packed.order.id, "proof", "proof", userId, `Changes requested on proof v${current.version}`);
     return viewOf(await bundle(ref));
   }
   const approved = await db().from("proofs").insert({
@@ -663,9 +774,54 @@ async function ordersFor(customerId?: string) {
   const listed = await query;
   fail(listed.error);
   const orders = (listed.data ?? []) as Row[];
-  const views: OrderView[] = [];
-  for (const order of orders) views.push(viewOf(await bundleFrom(order)));
-  return views;
+  if (orders.length === 0) return [];
+  const ids = orders.map((order) => order.id as string);
+  const productIds = [...new Set(orders.map((order) => order.product_id as string))];
+  const designIds = [...new Set(orders.map((order) => order.design_id).filter(Boolean))] as string[];
+  const customerIds = [...new Set(orders.map((order) => order.customer_id as string))];
+  const [products, designs, proofs, files, invoices, profiles] = await Promise.all([
+    db().from("products").select("id, slug, name").in("id", productIds),
+    designIds.length ? db().from("designs").select("id, document").in("id", designIds) : Promise.resolve({ data: [], error: null }),
+    db().from("proofs").select("id, order_id, version, status, note, approved_at").in("order_id", ids),
+    db().from("print_files").select("id, order_id, kind, unlocked").in("order_id", ids),
+    db().from("invoices").select("id, order_id").in("order_id", ids),
+    db().from("profiles").select("id, full_name, company_name").in("id", customerIds),
+  ]);
+  fail(products.error);
+  fail(designs.error);
+  fail(proofs.error);
+  fail(files.error);
+  fail(invoices.error);
+  fail(profiles.error);
+  const grouped = (rows: Row[] | null, key: string) => {
+    const map = new Map<string, Row[]>();
+    for (const row of rows ?? []) {
+      const id = String(row[key]);
+      const list = map.get(id);
+      if (list) list.push(row);
+      else map.set(id, [row]);
+    }
+    return map;
+  };
+  const proofMap = grouped((proofs.data ?? []) as Row[], "order_id");
+  const fileMap = grouped((files.data ?? []) as Row[], "order_id");
+  const invoiceMap = new Map(((invoices.data ?? []) as Row[]).map((row) => [String(row.order_id), row]));
+  const productMap = new Map(((products.data ?? []) as Row[]).map((row) => [String(row.id), row]));
+  const designMap = new Map(((designs.data ?? []) as Row[]).map((row) => [String(row.id), row]));
+  const profileMap = new Map(((profiles.data ?? []) as Row[]).map((row) => [String(row.id), row]));
+  return orders.map((order) => {
+    const design = order.design_id ? designMap.get(String(order.design_id)) : null;
+    return toView(
+      order,
+      profileMap.get(String(order.customer_id)) ?? null,
+      productMap.get(String(order.product_id)) ?? null,
+      proofMap.get(String(order.id)) ?? [],
+      fileMap.get(String(order.id)) ?? [],
+      invoiceMap.get(String(order.id)) ?? null,
+      (design?.document ?? null) as Doc | null,
+      false,
+    );
+  });
 }
 
 export async function cloudAccount(userId: string): Promise<AccountView> {
@@ -682,7 +838,7 @@ export async function cloudAccount(userId: string): Promise<AccountView> {
   fail(products.error);
   const slugs = new Map(((products.data ?? []) as Row[]).map((product) => [product.id, product.slug]));
   return {
-    user: { fullName: user.fullName, email: user.email, companyName: user.companyName, role: user.role },
+    user: { fullName: user.fullName, email: user.email, companyName: user.companyName, phone: user.phone ?? "", role: user.role },
     orders,
     designs: ((designs.data ?? []) as Row[]).map((design) => ({
       id: design.id,

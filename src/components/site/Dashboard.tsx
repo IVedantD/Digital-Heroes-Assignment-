@@ -9,7 +9,7 @@ import { PageShell } from "@/components/site/PageShell";
 import { DivisionArt } from "@/components/site/DivisionArt";
 import { Button } from "@/components/ui/button";
 import { formatINR, getDivision, PIPELINE } from "@/lib/catalog";
-import { STATUS_LABEL, type AccountView, type OrderStatus } from "@/lib/order-view";
+import { proofLabel, STATUS_LABEL, type AccountView, type OrderStatus } from "@/lib/order-view";
 
 function StagePill({ stage }: { stage: string }) {
   const done = stage === "Completed";
@@ -19,6 +19,8 @@ function StagePill({ stage }: { stage: string }) {
 export function Dashboard() {
   const router = useRouter();
   const [account, setAccount] = useState<AccountView | null>(null);
+  const [profile, setProfile] = useState({ fullName: "", companyName: "", phone: "" });
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -27,7 +29,9 @@ export function Dashboard() {
           router.push("/login?next=/dashboard");
           return;
         }
-        setAccount(await response.json());
+        const data = await response.json();
+        setAccount(data);
+        setProfile({ fullName: data.user.fullName, companyName: data.user.companyName, phone: data.user.phone ?? "" });
       });
     }, 0);
     return () => window.clearTimeout(timer);
@@ -76,6 +80,22 @@ export function Dashboard() {
           ))}
         </div>
 
+        <form className="mt-6 grid gap-3 rounded-2xl border border-border bg-card p-5 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end" onSubmit={async (event) => {
+          event.preventDefault();
+          setSaving(true);
+          const response = await fetch("/api/account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) });
+          const data = await response.json();
+          setSaving(false);
+          if (!response.ok) { toast.error(data.error || "Could not update your profile."); return; }
+          setAccount(data);
+          toast.success("Profile saved.");
+        }}>
+          <label className="text-sm">Name<input value={profile.fullName} onChange={(event) => setProfile({ ...profile, fullName: event.target.value })} className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2" required /></label>
+          <label className="text-sm">Company<input value={profile.companyName} onChange={(event) => setProfile({ ...profile, companyName: event.target.value })} className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2" /></label>
+          <label className="text-sm">Phone<input value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2" /></label>
+          <Button disabled={saving} className="bg-accent text-accent-foreground shadow-accent hover:bg-accent/90">{saving ? "Saving…" : "Save profile"}</Button>
+        </form>
+
         {proofs.map((proof) => (
           <div key={proof.ref} className="mt-6 grid items-center gap-4 rounded-2xl border-2 border-accent/40 bg-accent/5 p-5 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0">
@@ -96,7 +116,7 @@ export function Dashboard() {
                 return (
                   <div key={order.ref} className="grid gap-3 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm font-medium">{order.ref}</span><StagePill stage={order.statusLabel} /></div>
+                      <div className="flex flex-wrap items-center gap-2"><Link href={`/orders/${order.ref}`} className="font-mono text-sm font-medium hover:underline">{order.ref}</Link><StagePill stage={order.statusLabel} />{order.proofVersion > 0 && <span className="font-mono text-[0.65rem] uppercase tracking-wider text-muted-foreground">Proof v{order.proofVersion} · {proofLabel(order.proofStatus)}</span>}</div>
                       <p className="mt-1 truncate text-sm text-muted-foreground">{order.productName} · {order.qty.toLocaleString("en-IN")} units · {order.date}</p>
                       <div className="mt-3 flex gap-1">{PIPELINE.map((stage, index) => <span key={stage} title={stage} className={`h-1.5 flex-1 rounded-full ${index <= idx ? "bg-sage" : "bg-muted"}`} />)}</div>
                     </div>
@@ -113,7 +133,7 @@ export function Dashboard() {
           <section>
             <h2 className="text-2xl font-semibold">Saved designs</h2>
             <div className="mt-4 grid grid-cols-2 gap-3">
-              {account.designs.length === 0 && <p className="col-span-2 text-sm text-muted-foreground">Saved artwork appears here after you continue to checkout.</p>}
+              {account.designs.length === 0 && <p className="col-span-2 text-sm text-muted-foreground">Save a design from the designer. It stays here without an order.</p>}
               {account.designs.map((design) => {
                 const division = getDivision(design.productSlug);
                 if (!division) return null;
@@ -122,7 +142,7 @@ export function Dashboard() {
                     <DivisionArt d={division} className="aspect-square scale-90" />
                     <div className="flex items-center justify-between p-3">
                       <span className="truncate text-sm font-medium">{design.name}</span>
-                      <Link href={`/designer?product=${design.productSlug}`} className="text-xs font-medium text-accent hover:underline">Open</Link>
+                      <Link href={`/designer?design=${design.id}`} className="text-xs font-medium text-accent hover:underline">Open</Link>
                     </div>
                   </div>
                 );

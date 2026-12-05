@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, BadgePercent } from "lucide-react";
 import { divisions, formatINR, type Division } from "@/lib/catalog";
 import { quote, TIERS } from "@/lib/pricing";
@@ -13,8 +13,20 @@ export function PriceCalculator({ fixed }: { fixed?: Division }) {
   const [sizeIdx, setSizeIdx] = useState(0);
   const [mat, setMat] = useState(d.materials[0]!.id);
   const [qty, setQty] = useState(250);
+  const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
+  const [signedIn, setSignedIn] = useState(false);
   const size = d.sizes[sizeIdx] ?? d.sizes[0]!;
-  const q = useMemo(() => quote(d, { w: size.w, h: size.h, materialId: mat, qty }), [d, size, mat, qty]);
+  const wide = Math.max(size.w, size.h);
+  const narrow = Math.min(size.w, size.h);
+  const plate = orientation === "portrait" ? { w: narrow, h: wide } : { w: wide, h: narrow };
+  const q = useMemo(() => quote(d, { w: plate.w, h: plate.h, materialId: mat, qty }), [d, plate, mat, qty]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fetch("/api/auth/session").then((response) => response.json()).then((data) => setSignedIn(Boolean(data.user)));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const pick = (s: string) => {
     const nd = divisions.find((x) => x.slug === s)!;
@@ -42,13 +54,21 @@ export function PriceCalculator({ fixed }: { fixed?: Division }) {
           </div>
         </fieldset>
         <fieldset>
-          <legend className="eyebrow mb-3">{fixed ? "02" : "03"} · Material</legend>
+          <legend className="eyebrow mb-3">{fixed ? "02" : "03"} · Orientation</legend>
+          <div className="flex flex-wrap gap-2">
+            {(["landscape", "portrait"] as const).map((value) => (
+              <button key={value} type="button" className={chip(orientation === value)} onClick={() => setOrientation(value)}>{value === "landscape" ? "Landscape" : "Portrait"} · {value === "landscape" ? `${wide} × ${narrow}` : `${narrow} × ${wide}`}</button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend className="eyebrow mb-3">{fixed ? "03" : "04"} · Material</legend>
           <div className="flex flex-wrap gap-2">
             {d.materials.map((m) => <button key={m.id} type="button" className={chip(m.id === mat)} onClick={() => setMat(m.id)}>{m.name}</button>)}
           </div>
         </fieldset>
         <fieldset>
-          <legend className="eyebrow mb-3">{fixed ? "03" : "04"} · Quantity</legend>
+          <legend className="eyebrow mb-3">{fixed ? "04" : "05"} · Quantity</legend>
           <div className="flex items-center gap-4">
             <input type="range" min={1} max={2000} value={qty} onChange={(e) => setQty(Number(e.target.value))} className="w-full accent-[var(--accent)]" aria-label="Quantity slider" />
             <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="w-24 rounded-lg border border-input bg-background px-3 py-2 text-right font-mono" aria-label="Quantity" />
@@ -74,7 +94,7 @@ export function PriceCalculator({ fixed }: { fixed?: Division }) {
           </dl>
         </div>
         <Button asChild size="lg" className="mt-8 bg-accent text-accent-foreground shadow-accent hover:bg-accent/90">
-          <Link href={`/designer?product=${d.slug}&w=${size.w}&h=${size.h}&material=${mat}&qty=${qty}`}>Design this <ArrowRight className="size-4" /></Link>
+          <Link href={signedIn ? `/designer?product=${d.slug}&w=${plate.w}&h=${plate.h}&material=${mat}&qty=${qty}` : `/login?next=${encodeURIComponent(`/designer?product=${d.slug}&w=${plate.w}&h=${plate.h}&material=${mat}&qty=${qty}`)}`}>Design this <ArrowRight className="size-4" /></Link>
         </Button>
       </div>
     </div>
